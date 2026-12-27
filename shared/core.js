@@ -344,7 +344,14 @@ export function safeImg(x) {
 }
 const clampN = (v, lo, hi, d) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
-function simpleValueHTML(f, data) {
+/** Same number of columns for options of similar length, so choices line up under each other across rows. */
+function optColumns(opts, wide) {
+  const longest = Math.max(0, ...opts.map((o) => String(o).length));
+  const n = longest > 46 ? 1 : longest > 30 ? 2 : longest > 16 ? 3 : 4;
+  return Math.max(1, wide ? n : Math.ceil(n / 2));
+}
+
+function simpleValueHTML(f, data, wide = true) {
   const v = data?.[f.id];
   switch (f.type) {
     case 'radio': case 'checkbox': {
@@ -353,12 +360,14 @@ function simpleValueHTML(f, data) {
       const off = f.type === 'radio' ? MARK_OFF : BOX_OFF;
       if (f.pdfShowAll === false) return nl2br(valueText(f, data));
       const opts = (f.options || []).map((o) => `<span class="opt${sel.includes(o) ? ' sel' : ''}">${sel.includes(o) ? on : off} ${esc(o)}</span>`);
+      let otherText = '';
       if (f.allowOther) {
         const isOn = sel.includes('__other');
         const t = data?.[f.id + '__other'];
-        opts.push(`<span class="opt${isOn ? ' sel' : ''}">${isOn ? on : off} أخرى${isOn && t ? `: ${esc(t)}` : ''}</span>`);
+        otherText = `أخرى${isOn && t ? `: ${t}` : ''}`;
+        opts.push(`<span class="opt${isOn ? ' sel' : ''}">${isOn ? on : off} ${esc(otherText)}</span>`);
       }
-      return `<span class="opts">${opts.join('')}</span>`;
+      return `<div class="opts" style="grid-template-columns:repeat(${optColumns([...(f.options || []), otherText], wide)},1fr)">${opts.join('')}</div>`;
     }
     case 'signature': return sigImg(v);
     case 'tick': return v === true ? BOX_ON : BOX_OFF;
@@ -392,7 +401,7 @@ function renderGrid(fields, data, cols, layout) {
       const used = row.reduce((a, c) => a + c.span, 0);
       if (used < cols) row[row.length - 1].span += cols - used;
       html += `<table class="t"><colgroup>${'<col>'.repeat(cols)}</colgroup><tr>${row.map(({ f, span }) => `<th class="lbl" colspan="${span}">${esc(f.label)}</th>`).join('')}</tr>`
-        + `<tr>${row.map(({ f, span }) => `<td class="val tall" colspan="${span}">${simpleValueHTML(f, data)}</td>`).join('')}</tr></table>`;
+        + `<tr>${row.map(({ f, span }) => `<td class="val tall" colspan="${span}">${simpleValueHTML(f, data, span === cols)}</td>`).join('')}</tr></table>`;
     }
     return html;
   }
@@ -401,7 +410,7 @@ function renderGrid(fields, data, cols, layout) {
     const used = row.reduce((a, c) => a + c.span, 0);
     if (used < cols) row[row.length - 1].span += cols - used;
     html += '<tr>' + row.map(({ f, span }) => (f.pdfHideLabel ? '' : `<th class="lbl">${esc(f.label)}</th>`)
-      + `<td class="val${f.type === 'signature' ? ' sigcell' : ''}${f.type === 'textarea' ? ' tall' : ''}" colspan="${f.pdfHideLabel ? span * 2 : span * 2 - 1}">${simpleValueHTML(f, data)}</td>`).join('') + '</tr>';
+      + `<td class="val${f.type === 'signature' ? ' sigcell' : ''}${f.type === 'textarea' ? ' tall' : ''}" colspan="${f.pdfHideLabel ? span * 2 : span * 2 - 1}">${simpleValueHTML(f, data, span === cols)}</td>`).join('') + '</tr>';
   }
   return html + '</table>';
 }
@@ -465,9 +474,29 @@ function renderBlock(f, data, showLabel) {
       });
       return h + '</tbody></table>';
     }
+    case 'file': return evidenceHTML(f, data, head);
     default:
       return '';
   }
+}
+
+// ---------- attached evidence: photos are drawn inside the report ----------
+const PHOTO_RE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+function evidenceHTML(f, data, head) {
+  const imgs = (Array.isArray(data?.[f.id + '__imgs']) ? data[f.id + '__imgs'] : []).filter((x) => typeof x === 'string' && PHOTO_RE.test(x));
+  const others = Array.isArray(data?.[f.id + '__others']) ? data[f.id + '__others'].map(String) : null;
+  const names = Array.isArray(data?.[f.id]) ? data[f.id].map(String) : [];
+  const rest = others ?? (imgs.length ? [] : names); // without prepared photos (e.g. owner preview) list the names
+  if (!imgs.length && !rest.length) return head + '<table class="t photos"><tr><td class="no-photo">لم تُرفق ملفات</td></tr></table>';
+  let h = head + '<table class="t photos"><colgroup><col><col></colgroup>';
+  for (let i = 0; i < imgs.length; i += 2) {
+    const row = imgs.slice(i, i + 2);
+    h += '<tr>' + (row.length === 2
+      ? row.map((x) => `<td><img class="photo" src="${x}" alt=""></td>`).join('')
+      : `<td colspan="2"><img class="photo" style="max-width:49%" src="${row[0]}" alt=""></td>`) + '</tr>';
+  }
+  if (rest.length) h += `<tr><td class="files" colspan="2"><b>ملفات مرفقة:</b> ${rest.map(esc).join('، ')}</td></tr>`;
+  return h + '</table>';
 }
 
 export function renderDocBody(schema, data, settings, opts = {}) {
@@ -484,6 +513,8 @@ export function renderDocBody(schema, data, settings, opts = {}) {
   const sub = fillTemplate(pdf.subtitle, schema, data);
   if (sub.trim()) html += `<div class="doc-sub">${esc(sub)}</div>`;
 
+  // long labels in single-column tables get a wider label column, the same in every table of the document
+  const wideLbl = (schema.sections || []).some((x) => !x.pdfHidden && Number(x.columns) === 1 && (x.fields || []).some((f) => FIELD_TYPES[f.type]?.simple && !f.pdfHideLabel && !f.pdfHide && String(f.label || '').length > 12));
   for (const sec of schema.sections || []) {
     if (sec.pdfHidden) continue;
     const fields = (sec.fields || []).filter((f) => isVisible(f, data) && !f.pdfHide);
@@ -491,12 +522,12 @@ export function renderDocBody(schema, data, settings, opts = {}) {
     const cols = Math.max(1, Math.min(3, Number(sec.columns) || 2));
     const title = fillTemplate(sec.pdfTitle || sec.title, schema, data);
     const right = sec.pdfTitleEnd ? fillTemplate(sec.pdfTitleEnd, schema, data) : '';
-    html += `<section class="sec"><div class="sec-title${right ? ' split' : ''}"><span>${esc(title)}</span>${right ? `<span>${esc(right)}</span>` : ''}</div>`;
+    html += `<section class="sec${wideLbl ? ' wide-lbl' : ''}"><div class="sec-title${right ? ' split' : ''}"><span>${esc(title)}</span>${right ? `<span>${esc(right)}</span>` : ''}</div>`;
     let buf = [];
     const flush = () => { if (buf.length) { html += renderGrid(buf, data, cols, sec.pdfLayout); buf = []; } };
     const multi = fields.filter((f) => f.type !== 'note').length > 1;
     for (const f of fields) {
-      if (FIELD_TYPES[f.type]?.simple) buf.push(f);
+      if (FIELD_TYPES[f.type]?.simple && f.type !== 'file') buf.push(f);
       else { flush(); html += renderBlock(f, data, multi && !f.pdfHideLabel); }
     }
     flush();
@@ -544,33 +575,38 @@ body.doc, .doc { font-family: 'Plex Arabic', 'IBM Plex Sans Arabic', 'Noto Naskh
 .doc-title { text-align: center; font-size: 15pt; margin: 12px 0 2px; font-weight: 700; color: #241a46; }
 .doc-sub { text-align: center; font-size: 10pt; margin-bottom: 8px; font-weight: 500; }
 .sec { margin-top: 8px; break-inside: auto; }
-.sec-title { background: #c9bfe0; border: 1px solid #5a5a6e; border-bottom: 0; text-align: center; font-weight: 700; padding: 4px 8px; font-size: 10.5pt; break-after: avoid; }
-.sec-title.split { display: flex; justify-content: space-between; padding: 4px 16px; }
-.sub-title { background: #e7e1f3; border: 1px solid #5a5a6e; border-bottom: 0; padding: 3px 8px; font-weight: 700; font-size: 9.5pt; }
+.sec-title { background: #c9bfe0; border: 1px solid #5a5a6e; border-bottom: 0; text-align: center; font-weight: 700; padding: 3px 10px; font-size: 10.5pt; line-height: 1.45; break-after: avoid; }
+.sec-title.split { display: flex; justify-content: space-between; }
+.sub-title { background: #e7e1f3; border: 1px solid #5a5a6e; border-bottom: 0; padding: 4px 10px; font-weight: 700; font-size: 9.5pt; text-align: right; break-after: avoid; }
 table.t { width: 100%; border-collapse: collapse; table-layout: fixed; }
 table.t + table.t, .sub-title + table.t { border-top: 0; }
-.t th, .t td { border: 1px solid #5a5a6e; padding: 4px 6px; vertical-align: middle; word-wrap: break-word; overflow-wrap: anywhere; }
+.t th, .t td { border: 1px solid #5a5a6e; padding: 3px 8px; vertical-align: middle; word-wrap: break-word; overflow-wrap: anywhere; }
 .t tr { break-inside: avoid; }
 .t thead { display: table-header-group; }
-.lbl { background: #dbe6f2; font-weight: 700; text-align: center; font-size: 9.5pt; }
-.grid.c1 col.lc { width: 22%; } .grid.c2 col.lc { width: 15%; } .grid.c3 col.lc { width: 11%; }
-.val { text-align: right; min-height: 22px; height: 24px; }
-.val.tall { height: 70px; vertical-align: top; white-space: normal; }
+.lbl { background: #dbe6f2; font-weight: 700; text-align: center; font-size: 9.5pt; line-height: 1.35; }
+.t th.lbl { padding: 3px 5px; }
+.grid.c1 col.lc { width: 17%; } .wide-lbl .grid.c1 col.lc { width: 21%; } .grid.c2 col.lc { width: 14.5%; } .grid.c3 col.lc { width: 12.5%; }
+.val { text-align: right; height: 27px; }
+.val.tall { height: 50px; padding-top: 5px; vertical-align: top; white-space: normal; }
 .c { text-align: center; }
-.num { width: 7%; text-align: center; }
+.num, .t td.num { width: 6%; text-align: center; padding: 3px 2px; font-weight: 500; }
 .rating .sc { font-size: 8.5pt; }
-.rating .chk { font-size: 12pt; font-weight: 700; color: #3b2a77; }
+.rating .chk { line-height: 1; font-size: 12pt; font-weight: 700; color: #3b2a77; }
 .small { font-size: 8.5pt; }
-.opts { display: flex; flex-wrap: wrap; gap: 4px 14px; }
-.opt { white-space: nowrap; } .opt.sel { font-weight: 700; }
-.mk { font-size: 10pt; color: #555; } .mk.on { color: #3b2a77; }
+.opts { display: grid; gap: 4px 10px; align-items: start; }
+.opt { padding-right: 18px; text-indent: -18px; } .opt.sel { font-weight: 700; }
+.mk { display: inline-block; width: 14px; margin-left: 4px; text-indent: 0; text-align: center; font-size: 10pt; color: #555; } .mk.on { color: #3b2a77; }
 img.sig { max-height: 46px; max-width: 100%; display: inline-block; vertical-align: middle; }
 img.sig.sm { max-height: 32px; }
 .sigcell { text-align: center; height: 38px; }
 .sgrid td { height: 34px; }
-.list td.val { height: 24px; }
+.list td.val { height: 27px; }
+.photos td { text-align: center; vertical-align: middle; padding: 8px; height: auto; }
+img.photo { display: block; margin: 0 auto; max-width: 100%; max-height: 78mm; width: auto; height: auto; object-fit: contain; }
+.photos td.files { text-align: right; font-size: 9.5pt; padding: 5px 10px; }
+.photos .no-photo { color: #7a7290; font-size: 9pt; height: 34px; }
 .note-block { border: 1px solid #5a5a6e; padding: 6px 10px; font-size: 9pt; background: #faf8fd; }
-.principal { margin-top: 18px; display: flex; break-inside: avoid; }
+.principal { margin-top: 12px; display: flex; break-inside: avoid; }
 .principal.pa-center { justify-content: center; } .principal.pa-right { justify-content: flex-start; } .principal.pa-left { justify-content: flex-end; }
 .p-in { text-align: center; min-width: 180px; padding: 0 12px; }
 .principal .pt { font-weight: 700; }

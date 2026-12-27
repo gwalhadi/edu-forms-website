@@ -5,7 +5,7 @@ import { docPreview } from './preview.js';
 import { downloadPdf } from './pdf.js';
 import { validate } from '../shared/core.js';
 import { getForm, errText, waitForUser } from './fb.js';
-import { clearAttachments, allAttachments } from './attachments.js';
+import { clearAttachments, allAttachments, evidenceData } from './attachments.js';
 
 const params = new URLSearchParams(location.search);
 const slug = params.get('f') || '';
@@ -134,12 +134,13 @@ function checkValid() {
 
 // ---------- preview & PDF ----------
 let pv;
-function showPreview() {
+async function showPreview() {
   const v = checkValid();
   if (!v.ok) return;
   if (allAttachments(schema).some(x => (v.clean[x.field.id] || []).length && !x.files.length)) { toast('أعيدي إرفاق الملفات قبل معاينة التقرير', 'err'); return; }
-  pv = docPreview(schema, v.clean, settings);
-  const dlBtn = h('button.btn.primary', { type: 'button', onclick: () => doDownload(dlBtn, v.clean) }, icon('download', 16), 'تنزيل PDF');
+  const clean = { ...v.clean, ...(await evidenceData(schema)) }; // attached photos appear inside the report
+  pv = docPreview(schema, clean, settings);
+  const dlBtn = h('button.btn.primary', { type: 'button', onclick: () => doDownload(dlBtn, clean) }, icon('download', 16), 'تنزيل PDF');
   previewView.replaceChildren(
     h('div.pv-bar',
       h('button.btn', { type: 'button', onclick: showEdit }, icon('arrowRight', 16), 'العودة للتعديل'),

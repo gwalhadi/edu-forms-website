@@ -352,3 +352,8 @@ table.ft { width: 100%; border-collapse: collapse; font-size: 14px; }
 .steps span { padding: 4px 12px; border-radius: 999px; background: #eeedf2; color: var(--ink-3); font-size: 13px; }
 .steps span.on { background: var(--p); color: #fff; }
 .steps span.done { background: var(--ok-bg); color: var(--ok); }
+
+/* attached evidence photos (thumbnails under the file input) */
+.ev-thumbs { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.ev-thumbs[hidden] { display: none; }
+.ev-thumbs img { width: 84px; height: 84px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line, #ddd); background: #fff; }

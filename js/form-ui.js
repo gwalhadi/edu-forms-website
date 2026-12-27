@@ -1,7 +1,7 @@
 import { h, icon, toLatinDigits } from './common.js';
 import { DAYS, dateInfo, isVisible, allFields } from '../shared/core.js';
 import { signatureButton } from './signature.js';
-import { setAttachments, getAttachments } from './attachments.js';
+import { setAttachments, getAttachments, isImageFile, isPdfFile } from './attachments.js';
 
 let uid = 0;
 const nid = (p) => `${p}-${++uid}`;
@@ -97,20 +97,31 @@ function renderField(f, data, changed, fieldEls, sec) {
     case 'file': {
       const input = h('input.inp', { id, type: 'file', accept: f.accept || 'image/*,.pdf,.doc,.docx,.xls,.xlsx', multiple: f.multiple !== false });
       const status = h('div.help');
-      const paint = () => { status.textContent = getAttachments(f.id).length
-        ? getAttachments(f.id).map(x => x.name).join('، ')
-        : (Array.isArray(data[f.id]) && data[f.id].length ? 'الملفات السابقة غير محفوظة. أعيدي إرفاقها قبل التنزيل.' : 'الصور وصفحات PDF تُضاف للتقرير؛ ملفات Word وExcel تظهر أسماؤها فقط.'); };
+      const thumbs = h('div.ev-thumbs');
+      const paint = (r) => {
+        const files = getAttachments(f.id);
+        thumbs.replaceChildren(...(r?.imgs || []).map((src) => h('img', { src, alt: '' })));
+        thumbs.hidden = !r?.imgs?.length;
+        if (!files.length) {
+          status.textContent = Array.isArray(data[f.id]) && data[f.id].length ? 'الملفات السابقة غير محفوظة. أعيدي إرفاقها قبل التنزيل.' : 'الصور تظهر داخل التقرير في مكان الشواهد، وصفحات PDF تُضاف في آخره، وملفات Word وExcel تظهر أسماؤها فقط.';
+          return;
+        }
+        const bad = r?.failed?.length ? ` · تعذر فتح: ${r.failed.join('، ')} (استخدمي صورة JPG أو PNG)` : '';
+        status.textContent = r ? `عدد المرفقات: ${files.length}${r.imgs.length ? ` · الصور (${r.imgs.length}) تظهر داخل التقرير في مكان الشواهد` : ''}${bad}` : 'جارٍ تجهيز الصور…';
+      };
       input.addEventListener('change', () => {
         const files = [...input.files];
         if (files.length > 15 || files.some(x => x.size > 20 * 1024 * 1024)) {
           status.textContent = 'الحد الأقصى 15 ملفًا، وحجم كل ملف 20 ميجابايت.';
           input.value = ''; return;
         }
-        setAttachments(f.id, files);
-        set(files.map(x => x.name)); paint();
+        const prepared = prepareEvidence(files);
+        setAttachments(f.id, files, prepared);
+        set(files.map(x => x.name)); paint(null);
+        prepared.then((r) => { if (getAttachments(f.id)[0] === files[0]) paint(r); });
       });
-      paint();
-      wrap.append(labelFor(f, id), input, status, help, err);
+      paint(null);
+      wrap.append(labelFor(f, id), input, thumbs, status, help, err);
       break;
     }
     case 'textarea': {
@@ -286,4 +297,44 @@ function renderField(f, data, changed, fieldEls, sec) {
 function otherInput(f, data, changed) {
   if (!f.allowOther) return null;
   return h('input.inp.other-inp', { type: 'text', placeholder: 'اكتبي الخيار الآخر...', value: data[f.id + '__other'] || '', maxLength: 300, oninput: (e) => { data[f.id + '__other'] = e.target.value; changed(); } });
+}
+
+// ---------- evidence photos: shrunk to JPEG data URLs so they print inside the report ----------
+async function decodeImage(file) {
+  if (window.createImageBitmap) {
+    try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* fall back to <img> */ }
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    return await new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = reject; img.src = url; });
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 0); }
+}
+async function photoDataUrl(file) {
+  const img = await decodeImage(file);
+  const w = img.naturalWidth || img.width; const hgt = img.naturalHeight || img.height;
+  if (!w || !hgt) throw new Error('empty');
+  let side = 1400; let out = '';
+  for (const q of [0.82, 0.72, 0.6, 0.5]) {
+    const sc = Math.min(1, side / Math.max(w, hgt));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * sc)); c.height = Math.max(1, Math.round(hgt * sc));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    out = c.toDataURL('image/jpeg', q);
+    c.width = c.height = 0;
+    if (out.length <= 600_000) break;
+    side -= 250;
+  }
+  img.close?.();
+  if (!out.startsWith('data:image/jpeg;base64,')) throw new Error('encode');
+  return out;
+}
+/** Splits the chosen files: photos (drawn in the report), PDFs (appended pages) and names listed as text. */
+async function prepareEvidence(files) {
+  const imgs = []; const others = []; const failed = [];
+  for (const file of files) {
+    if (isImageFile(file)) {
+      try { imgs.push(await photoDataUrl(file)); } catch { failed.push(file.name); others.push(file.name); }
+    } else others.push(isPdfFile(file) ? `${file.name} (مضاف في آخر الملف)` : file.name);
+  }
+  return { imgs, others, failed };
 }
