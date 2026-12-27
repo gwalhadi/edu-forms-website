@@ -144,7 +144,7 @@ async function showPreview() {
   previewView.replaceChildren(
     h('div.pv-bar',
       h('button.btn', { type: 'button', onclick: showEdit }, icon('arrowRight', 16), 'العودة للتعديل'),
-      h('span.small.muted.grow', 'A4 · راجعي النموذج قبل التنزيل'),
+      h('span.small.muted.grow', 'راجعي النموذج قبل التنزيل'),
       h('button.btn', { type: 'button', title: 'يفتح نافذة الطباعة؛ اختاري «حفظ بتنسيق PDF» للحصول على ملف نصي قابل للبحث', onclick: () => pv.print() }, icon('print', 16), 'طباعة'),
       dlBtn),
     pv.el,

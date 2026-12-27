@@ -13,7 +13,7 @@ export function docPreview(schema, data, settings, opts = {}) {
   const paper = h('div.pv-paper', iframe);
   const stage = h('div.pv-stage', paper);
   const extra = `<style>body.doc{padding:38px 34px 30px;} .pv-foot{margin-top:24px;background:#5a3d9f;color:#fff;text-align:center;font-size:10px;padding:3px;border-radius:2px;} ${PRINT_CSS}</style>`;
-  iframe.srcdoc = renderDocHTML(schema, data, settings, LINKED_FONT_CSS, opts).replace('</head>', extra + '</head>').replace('</body>', '<div class="pv-foot">A4</div></body>');
+  iframe.srcdoc = renderDocHTML(schema, data, settings, LINKED_FONT_CSS, opts).replace('</head>', extra + '</head>');
 
   const fit = () => {
     const doc = iframe.contentDocument;
